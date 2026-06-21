@@ -1,20 +1,4 @@
-export interface PointsLog {
-  id: string;
-  category: 'gym' | 'savings' | 'habits' | 'other';
-  points: number;
-  description: string;
-  created_at: string;
-}
-
-export interface Workout {
-  id: string;
-  workout_type: string;
-  duration_minutes: number;
-  notes: string;
-  created_at: string;
-}
-
-export interface SavingsEntry {
+export interface Expense {
   id: string;
   amount: number;
   category: string;
@@ -22,27 +6,28 @@ export interface SavingsEntry {
   created_at: string;
 }
 
-export interface Reminder {
+export interface BudgetCategory {
   id: string;
-  text: string;
-  is_done: boolean;
-  priority: 'low' | 'medium' | 'high';
-  created_at: string;
+  name: string;
+  monthly_limit: number;
+  color: string;
 }
 
-export interface DailyStreak {
+export interface HabitDay {
   id: string;
   date: string;
-  gym_done: boolean;
-  savings_done: boolean;
-  points_earned: number;
+  gym: boolean;
+  chess: boolean;
+  budget_tracked: boolean;
+  notes: string;
 }
 
-export interface UserStats {
-  total_points: number;
-  current_streak: number;
-  longest_streak: number;
-  level: number;
-  workouts_this_week: number;
-  savings_this_month: number;
+export interface ChessFact {
+  fact: string;
+  category: 'opening' | 'tactic' | 'history' | 'tip';
+}
+
+export interface SavingTip {
+  tip: string;
+  category: 'mindset' | 'practical' | 'investing';
 }

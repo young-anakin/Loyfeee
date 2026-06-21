@@ -1,21 +1,21 @@
 import { supabase } from './supabase';
-import { PointsLog, Workout, SavingsEntry, Reminder, DailyStreak } from './types';
+import { Expense, BudgetCategory, HabitDay } from './types';
 
-// ─── Points ───────────────────────────────────────────────────────────────────
+// ─── Expenses ─────────────────────────────────────────────────────────────────
 
-export async function fetchPoints(): Promise<PointsLog[]> {
+export async function fetchExpenses(): Promise<Expense[]> {
   const { data, error } = await supabase
-    .from('points_log')
+    .from('expenses')
     .select('*')
     .order('created_at', { ascending: false })
-    .limit(100);
+    .limit(200);
   if (error) throw error;
   return data || [];
 }
 
-export async function addPoints(entry: Omit<PointsLog, 'id' | 'created_at'>): Promise<PointsLog | null> {
+export async function addExpense(entry: Omit<Expense, 'id' | 'created_at'>): Promise<Expense | null> {
   const { data, error } = await supabase
-    .from('points_log')
+    .from('expenses')
     .insert(entry)
     .select()
     .single();
@@ -23,152 +23,110 @@ export async function addPoints(entry: Omit<PointsLog, 'id' | 'created_at'>): Pr
   return data;
 }
 
-// ─── Workouts ─────────────────────────────────────────────────────────────────
+export async function deleteExpense(id: string): Promise<void> {
+  const { error } = await supabase.from('expenses').delete().eq('id', id);
+  if (error) throw error;
+}
 
-export async function fetchWorkouts(): Promise<Workout[]> {
+// ─── Budget Categories ────────────────────────────────────────────────────────
+
+export async function fetchBudgets(): Promise<BudgetCategory[]> {
   const { data, error } = await supabase
-    .from('workouts')
+    .from('budget_categories')
     .select('*')
-    .order('created_at', { ascending: false })
-    .limit(50);
+    .order('name');
   if (error) throw error;
   return data || [];
 }
 
-export async function addWorkout(entry: Omit<Workout, 'id' | 'created_at'>): Promise<Workout | null> {
+export async function upsertBudget(entry: Omit<BudgetCategory, 'id'>): Promise<BudgetCategory | null> {
   const { data, error } = await supabase
-    .from('workouts')
-    .insert(entry)
+    .from('budget_categories')
+    .upsert(entry, { onConflict: 'name' })
     .select()
     .single();
   if (error) throw error;
   return data;
 }
 
-// ─── Savings ──────────────────────────────────────────────────────────────────
+// ─── Habit Days ───────────────────────────────────────────────────────────────
 
-export async function fetchSavings(): Promise<SavingsEntry[]> {
+export async function fetchHabits(days: number = 30): Promise<HabitDay[]> {
   const { data, error } = await supabase
-    .from('savings')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(100);
-  if (error) throw error;
-  return data || [];
-}
-
-export async function addSaving(entry: Omit<SavingsEntry, 'id' | 'created_at'>): Promise<SavingsEntry | null> {
-  const { data, error } = await supabase
-    .from('savings')
-    .insert(entry)
-    .select()
-    .single();
-  if (error) throw error;
-  return data;
-}
-
-// ─── Reminders ────────────────────────────────────────────────────────────────
-
-export async function fetchReminders(): Promise<Reminder[]> {
-  const { data, error } = await supabase
-    .from('reminders')
-    .select('*')
-    .order('created_at', { ascending: false });
-  if (error) throw error;
-  return data || [];
-}
-
-export async function addReminder(entry: Omit<Reminder, 'id' | 'created_at'>): Promise<Reminder | null> {
-  const { data, error } = await supabase
-    .from('reminders')
-    .insert(entry)
-    .select()
-    .single();
-  if (error) throw error;
-  return data;
-}
-
-export async function toggleReminder(id: string, is_done: boolean): Promise<void> {
-  const { error } = await supabase
-    .from('reminders')
-    .update({ is_done })
-    .eq('id', id);
-  if (error) throw error;
-}
-
-export async function deleteReminder(id: string): Promise<void> {
-  const { error } = await supabase
-    .from('reminders')
-    .delete()
-    .eq('id', id);
-  if (error) throw error;
-}
-
-// ─── Streaks ──────────────────────────────────────────────────────────────────
-
-export async function fetchStreaks(): Promise<DailyStreak[]> {
-  const { data, error } = await supabase
-    .from('daily_streaks')
+    .from('habit_days')
     .select('*')
     .order('date', { ascending: false })
-    .limit(30);
+    .limit(days);
   if (error) throw error;
   return data || [];
 }
 
-export async function logDay(entry: Omit<DailyStreak, 'id'>): Promise<DailyStreak | null> {
-  const { data, error } = await supabase
-    .from('daily_streaks')
-    .upsert(entry, { onConflict: 'date' })
-    .select()
+export async function toggleHabit(date: string, field: 'gym' | 'chess' | 'budget_tracked', value: boolean): Promise<void> {
+  // Try to update existing
+  const { data: existing } = await supabase
+    .from('habit_days')
+    .select('id')
+    .eq('date', date)
     .single();
-  if (error) throw error;
-  return data;
+
+  if (existing) {
+    const { error } = await supabase
+      .from('habit_days')
+      .update({ [field]: value })
+      .eq('date', date);
+    if (error) throw error;
+  } else {
+    const newDay: Omit<HabitDay, 'id'> = {
+      date,
+      gym: field === 'gym' ? value : false,
+      chess: field === 'chess' ? value : false,
+      budget_tracked: field === 'budget_tracked' ? value : false,
+      notes: '',
+    };
+    const { error } = await supabase
+      .from('habit_days')
+      .insert(newDay);
+    if (error) throw error;
+  }
 }
 
-// ─── Stats helpers ────────────────────────────────────────────────────────────
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
-export function calculateLevel(totalPoints: number): number {
-  // Every 100 points = 1 level, with increasing difficulty
-  return Math.floor(Math.sqrt(totalPoints / 50)) + 1;
-}
-
-export function pointsForNextLevel(currentLevel: number): number {
-  return (currentLevel * currentLevel) * 50;
-}
-
-export function calculateStreak(streaks: DailyStreak[]): { current: number; longest: number } {
-  if (streaks.length === 0) return { current: 0, longest: 0 };
-
-  let current = 0;
-  let longest = 0;
-  let tempStreak = 0;
-
-  const sorted = [...streaks].sort((a, b) => b.date.localeCompare(a.date));
+export function getStreakCount(habits: HabitDay[], field: 'gym' | 'chess' | 'budget_tracked'): number {
+  const sorted = [...habits].sort((a, b) => b.date.localeCompare(a.date));
+  let streak = 0;
+  const today = new Date();
 
   for (let i = 0; i < sorted.length; i++) {
-    const expectedDate = new Date();
-    expectedDate.setDate(expectedDate.getDate() - i);
-    const expected = expectedDate.toISOString().slice(0, 10);
+    const expected = new Date(today);
+    expected.setDate(today.getDate() - i);
+    const expectedStr = expected.toISOString().slice(0, 10);
 
-    if (sorted[i]?.date === expected && (sorted[i].gym_done || sorted[i].savings_done)) {
-      tempStreak++;
+    if (sorted[i]?.date === expectedStr && sorted[i][field]) {
+      streak++;
     } else {
       break;
     }
   }
-  current = tempStreak;
+  return streak;
+}
 
-  // Calculate longest
-  tempStreak = 0;
-  for (let i = 0; i < sorted.length; i++) {
-    if (sorted[i].gym_done || sorted[i].savings_done) {
-      tempStreak++;
-      longest = Math.max(longest, tempStreak);
-    } else {
-      tempStreak = 0;
-    }
+export function getMonthlySpending(expenses: Expense[]): number {
+  const now = new Date();
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  return expenses
+    .filter(e => new Date(e.created_at) >= startOfMonth)
+    .reduce((sum, e) => sum + e.amount, 0);
+}
+
+export function getSpendingByCategory(expenses: Expense[]): Record<string, number> {
+  const now = new Date();
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  const monthly = expenses.filter(e => new Date(e.created_at) >= startOfMonth);
+
+  const byCategory: Record<string, number> = {};
+  for (const e of monthly) {
+    byCategory[e.category] = (byCategory[e.category] || 0) + e.amount;
   }
-
-  return { current, longest };
+  return byCategory;
 }

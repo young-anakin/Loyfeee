@@ -1,41 +1,39 @@
 import { useEffect, useState } from 'react';
-import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import {
-  fetchPoints, addPoints,
-  fetchWorkouts, addWorkout,
-  fetchSavings, addSaving,
-  fetchReminders, addReminder, toggleReminder, deleteReminder,
-  fetchStreaks,
-  calculateLevel, pointsForNextLevel, calculateStreak
+  fetchExpenses, addExpense, deleteExpense,
+  fetchBudgets, fetchHabits, toggleHabit,
+  getStreakCount, getMonthlySpending, getSpendingByCategory
 } from './api';
-import { PointsLog, Workout, SavingsEntry, Reminder, DailyStreak } from './types';
+import { Expense, BudgetCategory, HabitDay } from './types';
+import { getDailyContent } from './content';
 
-const MOTIVATIONAL_QUOTES = [
-  "The pain you feel today will be the strength you feel tomorrow.",
-  "Small daily improvements over time lead to stunning results.",
-  "Discipline is choosing between what you want now and what you want most.",
-  "You don't have to be extreme, just consistent.",
-  "The best investment you can make is in yourself.",
-  "Success is the sum of small efforts repeated day in and day out.",
-  "Your future self will thank you.",
-  "It's not about being the best. It's about being better than you were yesterday.",
-  "Money looks better in the bank than on your feet.",
-  "The gym is the cheapest therapy you'll ever find.",
-];
+const CATEGORY_COLORS: Record<string, string> = {
+  Food: '#f59e0b',
+  Transport: '#3b82f6',
+  Entertainment: '#8b5cf6',
+  Shopping: '#ec4899',
+  Bills: '#ef4444',
+  Health: '#10b981',
+  Other: '#6b7280',
+};
+
+const DEFAULT_CATEGORIES = ['Food', 'Transport', 'Entertainment', 'Shopping', 'Bills', 'Health', 'Other'];
 
 export default function App() {
-  const [points, setPoints] = useState<PointsLog[]>([]);
-  const [workouts, setWorkouts] = useState<Workout[]>([]);
-  const [savings, setSavings] = useState<SavingsEntry[]>([]);
-  const [reminders, setReminders] = useState<Reminder[]>([]);
-  const [streaks, setStreaks] = useState<DailyStreak[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [, setBudgets] = useState<BudgetCategory[]>([]);
+  const [habits, setHabits] = useState<HabitDay[]>([]);
   const [loading, setLoading] = useState(true);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('life-dashboard-theme');
     return (saved === 'light') ? 'light' : 'dark';
   });
-  const [activeModal, setActiveModal] = useState<'workout' | 'saving' | 'reminder' | null>(null);
-  const [quote] = useState(() => MOTIVATIONAL_QUOTES[Math.floor(Math.random() * MOTIVATIONAL_QUOTES.length)]);
+  const [showExpenseModal, setShowExpenseModal] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'spending' | 'habits'>('overview');
+
+  const today = new Date().toISOString().slice(0, 10);
+  const { chessFact, savingTip, workoutIdea } = getDailyContent(today);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -47,87 +45,60 @@ export default function App() {
   async function loadData() {
     setLoading(true);
     try {
-      const [p, w, s, r, st] = await Promise.all([
-        fetchPoints(), fetchWorkouts(), fetchSavings(), fetchReminders(), fetchStreaks()
-      ]);
-      setPoints(p);
-      setWorkouts(w);
-      setSavings(s);
-      setReminders(r);
-      setStreaks(st);
+      const [e, b, h] = await Promise.all([fetchExpenses(), fetchBudgets(), fetchHabits()]);
+      setExpenses(e);
+      setBudgets(b);
+      setHabits(h);
     } catch (err) {
-      console.error('Failed to load data:', err);
+      console.error('Load error:', err);
     }
     setLoading(false);
   }
 
-  // Computed stats
-  const totalPoints = points.reduce((sum, p) => sum + p.points, 0);
-  const level = calculateLevel(totalPoints);
-  const nextLevelPoints = pointsForNextLevel(level);
-  const prevLevelPoints = pointsForNextLevel(level - 1);
-  const levelProgress = ((totalPoints - prevLevelPoints) / (nextLevelPoints - prevLevelPoints)) * 100;
-  const { current: currentStreak, longest: longestStreak } = calculateStreak(streaks);
-
-  const now = new Date();
-  const startOfWeek = new Date(now);
-  startOfWeek.setDate(now.getDate() - now.getDay());
-  const workoutsThisWeek = workouts.filter(w => new Date(w.created_at) >= startOfWeek).length;
-
-  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-  const savingsThisMonth = savings
-    .filter(s => new Date(s.created_at) >= startOfMonth)
-    .reduce((sum, s) => sum + s.amount, 0);
-
-  // Points trend for chart (last 14 days)
-  const pointsByDay = getPointsByDay(points, 14);
-
-  async function handleLogWorkout(type: string, duration: number, notes: string) {
-    const workout = await addWorkout({ workout_type: type, duration_minutes: duration, notes });
-    if (workout) {
-      setWorkouts(prev => [workout, ...prev]);
-      const pts = await addPoints({ category: 'gym', points: 10, description: `Workout: ${type}` });
-      if (pts) setPoints(prev => [pts, ...prev]);
-    }
-    setActiveModal(null);
+  async function handleAddExpense(amount: number, category: string, description: string) {
+    const entry = await addExpense({ amount, category, description });
+    if (entry) setExpenses(prev => [entry, ...prev]);
+    setShowExpenseModal(false);
   }
 
-  async function handleLogSaving(amount: number, category: string, description: string) {
-    const entry = await addSaving({ amount, category, description });
-    if (entry) {
-      setSavings(prev => [entry, ...prev]);
-      const pts = await addPoints({ category: 'savings', points: Math.floor(amount / 10), description: `Saved $${amount}` });
-      if (pts) setPoints(prev => [pts, ...prev]);
-    }
-    setActiveModal(null);
+  async function handleDeleteExpense(id: string) {
+    await deleteExpense(id);
+    setExpenses(prev => prev.filter(e => e.id !== id));
   }
 
-  async function handleAddReminder(text: string, priority: 'low' | 'medium' | 'high') {
-    const entry = await addReminder({ text, is_done: false, priority });
-    if (entry) setReminders(prev => [entry, ...prev]);
-    setActiveModal(null);
-  }
+  async function handleToggleHabit(field: 'gym' | 'chess' | 'budget_tracked') {
+    const todayHabit = habits.find(h => h.date === today);
+    const newValue = !(todayHabit?.[field] ?? false);
+    await toggleHabit(today, field, newValue);
 
-  async function handleToggleReminder(id: string, done: boolean) {
-    await toggleReminder(id, done);
-    setReminders(prev => prev.map(r => r.id === id ? { ...r, is_done: done } : r));
-    if (done) {
-      const pts = await addPoints({ category: 'habits', points: 5, description: 'Completed a reminder' });
-      if (pts) setPoints(prev => [pts, ...prev]);
+    // Update local state
+    if (todayHabit) {
+      setHabits(prev => prev.map(h => h.date === today ? { ...h, [field]: newValue } : h));
+    } else {
+      const newDay: HabitDay = {
+        id: crypto.randomUUID(),
+        date: today,
+        gym: field === 'gym' ? newValue : false,
+        chess: field === 'chess' ? newValue : false,
+        budget_tracked: field === 'budget_tracked' ? newValue : false,
+        notes: '',
+      };
+      setHabits(prev => [newDay, ...prev]);
     }
   }
 
-  async function handleDeleteReminder(id: string) {
-    await deleteReminder(id);
-    setReminders(prev => prev.filter(r => r.id !== id));
-  }
+  const monthlySpending = getMonthlySpending(expenses);
+  const spendingByCategory = getSpendingByCategory(expenses);
+  const todayHabit = habits.find(h => h.date === today);
+  const gymStreak = getStreakCount(habits, 'gym');
+  const chessStreak = getStreakCount(habits, 'chess');
 
   if (loading) {
     return (
       <div className="container">
         <div className="loading-screen">
           <div className="loading-spinner"></div>
-          <p>Loading your dashboard...</p>
+          <p>Loading...</p>
         </div>
       </div>
     );
@@ -138,276 +109,365 @@ export default function App() {
       {/* Header */}
       <header className="header">
         <div className="header-left">
-          <h1 className="header-title">Life Dashboard</h1>
-          <span className="header-subtitle">Level up every day</span>
+          <h1 className="header-title">Loyfe</h1>
+          <span className="header-date">{formatDate(today)}</span>
         </div>
-        <div className="header-right">
-          <button
-            className="theme-toggle"
-            onClick={() => setTheme(t => t === 'light' ? 'dark' : 'light')}
-            title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
-          >
-            {theme === 'light' ? '🌙' : '☀️'}
-          </button>
-        </div>
+        <button
+          className="theme-toggle"
+          onClick={() => setTheme(t => t === 'light' ? 'dark' : 'light')}
+        >
+          {theme === 'light' ? '🌙' : '☀️'}
+        </button>
       </header>
 
-      {/* Motivational Quote */}
-      <div className="quote-banner">
-        <span className="quote-icon">💭</span>
-        <p className="quote-text">{quote}</p>
-      </div>
+      {/* Navigation Tabs */}
+      <nav className="tabs">
+        <button className={`tab ${activeTab === 'overview' ? 'tab-active' : ''}`} onClick={() => setActiveTab('overview')}>Overview</button>
+        <button className={`tab ${activeTab === 'spending' ? 'tab-active' : ''}`} onClick={() => setActiveTab('spending')}>Spending</button>
+        <button className={`tab ${activeTab === 'habits' ? 'tab-active' : ''}`} onClick={() => setActiveTab('habits')}>Habits</button>
+      </nav>
 
-      {/* Level & XP Bar */}
-      <div className="level-card">
-        <div className="level-info">
-          <span className="level-badge">LVL {level}</span>
-          <span className="level-xp">{totalPoints} XP</span>
-          <span className="level-next">{nextLevelPoints - totalPoints} XP to next level</span>
-        </div>
-        <div className="xp-bar">
-          <div className="xp-bar-fill" style={{ width: `${Math.min(100, levelProgress)}%` }}></div>
-        </div>
-      </div>
-
-      {/* Stats Grid */}
-      <div className="stats-grid">
-        <div className="stat-card stat-streak">
-          <span className="stat-emoji">🔥</span>
-          <span className="stat-value">{currentStreak}</span>
-          <span className="stat-label">Day Streak</span>
-          <span className="stat-sub">Best: {longestStreak}</span>
-        </div>
-        <div className="stat-card stat-gym">
-          <span className="stat-emoji">💪</span>
-          <span className="stat-value">{workoutsThisWeek}</span>
-          <span className="stat-label">Workouts This Week</span>
-          <span className="stat-sub">{workouts.length} total</span>
-        </div>
-        <div className="stat-card stat-savings">
-          <span className="stat-emoji">💰</span>
-          <span className="stat-value">${savingsThisMonth.toLocaleString()}</span>
-          <span className="stat-label">Saved This Month</span>
-          <span className="stat-sub">${savings.reduce((s, e) => s + e.amount, 0).toLocaleString()} total</span>
-        </div>
-        <div className="stat-card stat-points">
-          <span className="stat-emoji">⚡</span>
-          <span className="stat-value">{totalPoints}</span>
-          <span className="stat-label">Total XP</span>
-          <span className="stat-sub">Level {level}</span>
-        </div>
-      </div>
-
-      {/* Points Trend Chart */}
-      {pointsByDay.length > 1 && (
-        <div className="chart-card">
-          <h3 className="card-title">XP Earned (Last 14 Days)</h3>
-          <ResponsiveContainer width="100%" height={180}>
-            <AreaChart data={pointsByDay}>
-              <defs>
-                <linearGradient id="xpGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="var(--color-primary)" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="var(--color-primary)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <XAxis dataKey="date" tick={{ fontSize: 11 }} stroke="var(--color-text-secondary)" />
-              <YAxis tick={{ fontSize: 11 }} stroke="var(--color-text-secondary)" />
-              <Tooltip
-                contentStyle={{
-                  background: 'var(--color-surface)',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: '8px',
-                  fontSize: '12px'
-                }}
-              />
-              <Area
-                type="monotone"
-                dataKey="points"
-                stroke="var(--color-primary)"
-                strokeWidth={2}
-                fill="url(#xpGradient)"
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
+      {activeTab === 'overview' && (
+        <OverviewTab
+          todayHabit={todayHabit}
+          onToggleHabit={handleToggleHabit}
+          gymStreak={gymStreak}
+          chessStreak={chessStreak}
+          monthlySpending={monthlySpending}
+          chessFact={chessFact}
+          savingTip={savingTip}
+          workoutIdea={workoutIdea}
+        />
       )}
 
-      {/* Action Buttons */}
-      <div className="actions-row">
-        <button className="action-btn action-gym" onClick={() => setActiveModal('workout')}>
-          <span>💪</span> Log Workout
-        </button>
-        <button className="action-btn action-save" onClick={() => setActiveModal('saving')}>
-          <span>💰</span> Log Savings
-        </button>
-        <button className="action-btn action-remind" onClick={() => setActiveModal('reminder')}>
-          <span>📌</span> Add Reminder
-        </button>
-      </div>
-
-      {/* Two Column Layout: Recent Activity + Reminders */}
-      <div className="two-col">
-        {/* Recent Activity */}
-        <div className="card">
-          <h3 className="card-title">Recent Activity</h3>
-          <div className="activity-list">
-            {points.slice(0, 10).map(p => (
-              <div key={p.id} className="activity-item">
-                <span className="activity-icon">
-                  {p.category === 'gym' ? '💪' : p.category === 'savings' ? '💰' : p.category === 'habits' ? '✅' : '⚡'}
-                </span>
-                <div className="activity-info">
-                  <span className="activity-desc">{p.description}</span>
-                  <span className="activity-time">{timeAgo(p.created_at)}</span>
-                </div>
-                <span className="activity-points">+{p.points} XP</span>
-              </div>
-            ))}
-            {points.length === 0 && (
-              <p className="empty-state">No activity yet. Start logging!</p>
-            )}
-          </div>
-        </div>
-
-        {/* Reminders */}
-        <div className="card">
-          <h3 className="card-title">Reminders & Goals</h3>
-          <div className="reminders-list">
-            {reminders.map(r => (
-              <div key={r.id} className={`reminder-item ${r.is_done ? 'reminder-done' : ''} priority-${r.priority}`}>
-                <button
-                  className="reminder-check"
-                  onClick={() => handleToggleReminder(r.id, !r.is_done)}
-                >
-                  {r.is_done ? '✓' : '○'}
-                </button>
-                <span className="reminder-text">{r.text}</span>
-                <button className="reminder-delete" onClick={() => handleDeleteReminder(r.id)}>✕</button>
-              </div>
-            ))}
-            {reminders.length === 0 && (
-              <p className="empty-state">No reminders yet. Add one!</p>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Modals */}
-      {activeModal === 'workout' && (
-        <WorkoutModal onSave={handleLogWorkout} onClose={() => setActiveModal(null)} />
+      {activeTab === 'spending' && (
+        <SpendingTab
+          expenses={expenses}
+          spendingByCategory={spendingByCategory}
+          monthlySpending={monthlySpending}
+          onAdd={() => setShowExpenseModal(true)}
+          onDelete={handleDeleteExpense}
+        />
       )}
-      {activeModal === 'saving' && (
-        <SavingModal onSave={handleLogSaving} onClose={() => setActiveModal(null)} />
+
+      {activeTab === 'habits' && (
+        <HabitsTab habits={habits} />
       )}
-      {activeModal === 'reminder' && (
-        <ReminderModal onSave={handleAddReminder} onClose={() => setActiveModal(null)} />
+
+      {showExpenseModal && (
+        <ExpenseModal onSave={handleAddExpense} onClose={() => setShowExpenseModal(false)} />
       )}
     </div>
   );
 }
 
-// ─── Modals ───────────────────────────────────────────────────────────────────
+// ─── Overview Tab ─────────────────────────────────────────────────────────────
 
-function WorkoutModal({ onSave, onClose }: { onSave: (type: string, duration: number, notes: string) => void; onClose: () => void }) {
-  const [type, setType] = useState('Gym');
-  const [duration, setDuration] = useState(60);
-  const [notes, setNotes] = useState('');
-
+function OverviewTab({ todayHabit, onToggleHabit, gymStreak, chessStreak, monthlySpending, chessFact, savingTip, workoutIdea }: {
+  todayHabit: HabitDay | undefined;
+  onToggleHabit: (field: 'gym' | 'chess' | 'budget_tracked') => void;
+  gymStreak: number;
+  chessStreak: number;
+  monthlySpending: number;
+  chessFact: { fact: string; category: string };
+  savingTip: { tip: string; category: string };
+  workoutIdea: string;
+}) {
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
-        <h3>Log Workout</h3>
-        <div className="modal-field">
-          <label>Type</label>
-          <select value={type} onChange={e => setType(e.target.value)}>
-            <option>Gym</option>
-            <option>Running</option>
-            <option>Swimming</option>
-            <option>Cycling</option>
-            <option>Sports</option>
-            <option>Other</option>
-          </select>
-        </div>
-        <div className="modal-field">
-          <label>Duration (minutes)</label>
-          <input type="number" value={duration} onChange={e => setDuration(Number(e.target.value))} min={1} />
-        </div>
-        <div className="modal-field">
-          <label>Notes (optional)</label>
-          <input type="text" value={notes} onChange={e => setNotes(e.target.value)} placeholder="How'd it go?" />
-        </div>
-        <div className="modal-actions">
-          <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" onClick={() => onSave(type, duration, notes)}>
-            Log (+10 XP)
+    <div className="tab-content">
+      {/* Today's Check-in */}
+      <div className="card">
+        <h3 className="card-title">Today's Check-in</h3>
+        <div className="checkin-grid">
+          <button
+            className={`checkin-item ${todayHabit?.gym ? 'checkin-done' : ''}`}
+            onClick={() => onToggleHabit('gym')}
+          >
+            <span className="checkin-emoji">🏋️</span>
+            <span className="checkin-label">Moved</span>
+            {gymStreak > 0 && <span className="checkin-streak">{gymStreak}d</span>}
+          </button>
+          <button
+            className={`checkin-item ${todayHabit?.chess ? 'checkin-done' : ''}`}
+            onClick={() => onToggleHabit('chess')}
+          >
+            <span className="checkin-emoji">♟️</span>
+            <span className="checkin-label">Chess</span>
+            {chessStreak > 0 && <span className="checkin-streak">{chessStreak}d</span>}
+          </button>
+          <button
+            className={`checkin-item ${todayHabit?.budget_tracked ? 'checkin-done' : ''}`}
+            onClick={() => onToggleHabit('budget_tracked')}
+          >
+            <span className="checkin-emoji">📊</span>
+            <span className="checkin-label">Tracked</span>
           </button>
         </div>
       </div>
+
+      {/* Monthly Spending Quick Stat */}
+      <div className="card card-compact">
+        <div className="quick-stat">
+          <span className="quick-stat-label">Spent this month</span>
+          <span className="quick-stat-value">${monthlySpending.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+        </div>
+      </div>
+
+      {/* Daily Nuggets */}
+      <div className="nuggets">
+        <div className="nugget nugget-chess">
+          <span className="nugget-icon">♟️</span>
+          <div className="nugget-content">
+            <span className="nugget-tag">Chess — {chessFact.category}</span>
+            <p className="nugget-text">{chessFact.fact}</p>
+          </div>
+        </div>
+
+        <div className="nugget nugget-money">
+          <span className="nugget-icon">💡</span>
+          <div className="nugget-content">
+            <span className="nugget-tag">Money tip — {savingTip.category}</span>
+            <p className="nugget-text">{savingTip.tip}</p>
+          </div>
+        </div>
+
+        <div className="nugget nugget-gym">
+          <span className="nugget-icon">🏃</span>
+          <div className="nugget-content">
+            <span className="nugget-tag">Low-key movement</span>
+            <p className="nugget-text">{workoutIdea}</p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
 
-function SavingModal({ onSave, onClose }: { onSave: (amount: number, category: string, description: string) => void; onClose: () => void }) {
-  const [amount, setAmount] = useState(0);
-  const [category, setCategory] = useState('General');
+// ─── Spending Tab ─────────────────────────────────────────────────────────────
+
+function SpendingTab({ expenses, spendingByCategory, monthlySpending, onAdd, onDelete }: {
+  expenses: Expense[];
+  spendingByCategory: Record<string, number>;
+  monthlySpending: number;
+  onAdd: () => void;
+  onDelete: (id: string) => void;
+}) {
+  const pieData = Object.entries(spendingByCategory).map(([name, value]) => ({ name, value }));
+
+  return (
+    <div className="tab-content">
+      {/* Budget Overview */}
+      <div className="card">
+        <div className="spending-header">
+          <div>
+            <h3 className="card-title">This Month</h3>
+            <span className="spending-total">${monthlySpending.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+          </div>
+          <button className="btn btn-primary" onClick={onAdd}>+ Add Expense</button>
+        </div>
+
+        {/* Pie Chart */}
+        {pieData.length > 0 && (
+          <div className="pie-section">
+            <ResponsiveContainer width="100%" height={180}>
+              <PieChart>
+                <Pie
+                  data={pieData}
+                  cx="50%"
+                  cy="50%"
+                  innerRadius={45}
+                  outerRadius={70}
+                  paddingAngle={2}
+                  dataKey="value"
+                >
+                  {pieData.map((entry) => (
+                    <Cell key={entry.name} fill={CATEGORY_COLORS[entry.name] || '#6b7280'} />
+                  ))}
+                </Pie>
+                <Tooltip
+                  formatter={(value: number) => [`$${value.toFixed(2)}`]}
+                  contentStyle={{
+                    background: 'var(--color-surface)',
+                    border: '1px solid var(--color-border)',
+                    borderRadius: '8px',
+                    fontSize: '12px'
+                  }}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+            <div className="pie-legend">
+              {pieData.map(d => (
+                <span key={d.name} className="legend-item">
+                  <span className="legend-dot" style={{ background: CATEGORY_COLORS[d.name] || '#6b7280' }}></span>
+                  {d.name}: ${d.value.toFixed(0)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Category Breakdown Bars */}
+      <div className="card">
+        <h3 className="card-title">By Category</h3>
+        <div className="category-bars">
+          {DEFAULT_CATEGORIES.map(cat => {
+            const spent = spendingByCategory[cat] || 0;
+            const pct = monthlySpending > 0 ? (spent / monthlySpending) * 100 : 0;
+            if (spent === 0) return null;
+            return (
+              <div key={cat} className="cat-bar-row">
+                <span className="cat-bar-label">{cat}</span>
+                <div className="cat-bar-track">
+                  <div className="cat-bar-fill" style={{ width: `${pct}%`, background: CATEGORY_COLORS[cat] }}></div>
+                </div>
+                <span className="cat-bar-amount">${spent.toFixed(0)}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Recent Expenses */}
+      <div className="card">
+        <h3 className="card-title">Recent Expenses</h3>
+        <div className="expense-list">
+          {expenses.slice(0, 20).map(e => (
+            <div key={e.id} className="expense-item">
+              <div className="expense-cat-dot" style={{ background: CATEGORY_COLORS[e.category] || '#6b7280' }}></div>
+              <div className="expense-info">
+                <span className="expense-desc">{e.description || e.category}</span>
+                <span className="expense-meta">{e.category} · {timeAgo(e.created_at)}</span>
+              </div>
+              <span className="expense-amount">-${e.amount.toFixed(2)}</span>
+              <button className="expense-delete" onClick={() => onDelete(e.id)}>✕</button>
+            </div>
+          ))}
+          {expenses.length === 0 && (
+            <p className="empty-state">No expenses logged yet. Start tracking!</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── Habits Tab ───────────────────────────────────────────────────────────────
+
+function HabitsTab({ habits }: { habits: HabitDay[] }) {
+  // Build last 28 days grid
+  const days: { date: string; habit?: HabitDay }[] = [];
+  const now = new Date();
+  for (let i = 27; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(d.getDate() - i);
+    const dateStr = d.toISOString().slice(0, 10);
+    days.push({ date: dateStr, habit: habits.find(h => h.date === dateStr) });
+  }
+
+  return (
+    <div className="tab-content">
+      <div className="card">
+        <h3 className="card-title">Last 28 Days</h3>
+        <div className="habit-grid-section">
+          <HabitRow label="🏋️ Movement" days={days} field="gym" />
+          <HabitRow label="♟️ Chess" days={days} field="chess" />
+          <HabitRow label="📊 Budget" days={days} field="budget_tracked" />
+        </div>
+      </div>
+
+      {/* Streaks */}
+      <div className="card">
+        <h3 className="card-title">Streaks</h3>
+        <div className="streaks-list">
+          <div className="streak-row">
+            <span>🏋️ Movement</span>
+            <span className="streak-count">{getStreakCount(habits, 'gym')} days</span>
+          </div>
+          <div className="streak-row">
+            <span>♟️ Chess</span>
+            <span className="streak-count">{getStreakCount(habits, 'chess')} days</span>
+          </div>
+          <div className="streak-row">
+            <span>📊 Budget tracked</span>
+            <span className="streak-count">{getStreakCount(habits, 'budget_tracked')} days</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HabitRow({ label, days, field }: { label: string; days: { date: string; habit?: HabitDay }[]; field: 'gym' | 'chess' | 'budget_tracked' }) {
+  return (
+    <div className="habit-row">
+      <span className="habit-row-label">{label}</span>
+      <div className="habit-dots">
+        {days.map(d => (
+          <div
+            key={d.date}
+            className={`habit-dot ${d.habit?.[field] ? 'habit-dot-done' : ''}`}
+            title={d.date}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── Expense Modal ────────────────────────────────────────────────────────────
+
+function ExpenseModal({ onSave, onClose }: { onSave: (amount: number, category: string, description: string) => void; onClose: () => void }) {
+  const [amount, setAmount] = useState('');
+  const [category, setCategory] = useState('Food');
   const [description, setDescription] = useState('');
 
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
-        <h3>Log Savings</h3>
+        <h3>Add Expense</h3>
         <div className="modal-field">
           <label>Amount ($)</label>
-          <input type="number" value={amount} onChange={e => setAmount(Number(e.target.value))} min={1} />
+          <input
+            type="number"
+            value={amount}
+            onChange={e => setAmount(e.target.value)}
+            placeholder="0.00"
+            autoFocus
+          />
         </div>
         <div className="modal-field">
           <label>Category</label>
-          <select value={category} onChange={e => setCategory(e.target.value)}>
-            <option>General</option>
-            <option>Emergency Fund</option>
-            <option>Investment</option>
-            <option>Vacation</option>
-            <option>Big Purchase</option>
-          </select>
+          <div className="category-picker">
+            {DEFAULT_CATEGORIES.map(cat => (
+              <button
+                key={cat}
+                className={`cat-chip ${category === cat ? 'cat-chip-active' : ''}`}
+                style={{ '--chip-color': CATEGORY_COLORS[cat] } as React.CSSProperties}
+                onClick={() => setCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="modal-field">
-          <label>Description (optional)</label>
-          <input type="text" value={description} onChange={e => setDescription(e.target.value)} placeholder="What's this for?" />
+          <label>What was it for?</label>
+          <input
+            type="text"
+            value={description}
+            onChange={e => setDescription(e.target.value)}
+            placeholder="Coffee, groceries, uber..."
+          />
         </div>
         <div className="modal-actions">
           <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" onClick={() => onSave(amount, category, description)}>
-            Save (+{Math.floor(amount / 10)} XP)
+          <button
+            className="btn btn-primary"
+            onClick={() => amount && onSave(parseFloat(amount), category, description)}
+          >
+            Add
           </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ReminderModal({ onSave, onClose }: { onSave: (text: string, priority: 'low' | 'medium' | 'high') => void; onClose: () => void }) {
-  const [text, setText] = useState('');
-  const [priority, setPriority] = useState<'low' | 'medium' | 'high'>('medium');
-
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()}>
-        <h3>Add Reminder</h3>
-        <div className="modal-field">
-          <label>What do you need to remember?</label>
-          <input type="text" value={text} onChange={e => setText(e.target.value)} placeholder="e.g., Meal prep on Sunday" autoFocus />
-        </div>
-        <div className="modal-field">
-          <label>Priority</label>
-          <select value={priority} onChange={e => setPriority(e.target.value as 'low' | 'medium' | 'high')}>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-          </select>
-        </div>
-        <div className="modal-actions">
-          <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" onClick={() => text && onSave(text, priority)}>Add</button>
         </div>
       </div>
     </div>
@@ -429,19 +489,7 @@ function timeAgo(dateStr: string): string {
   return `${days}d ago`;
 }
 
-function getPointsByDay(points: PointsLog[], days: number): { date: string; points: number }[] {
-  const result: { date: string; points: number }[] = [];
-  const now = new Date();
-
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(now);
-    d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().slice(0, 10);
-    const dayPoints = points
-      .filter(p => p.created_at.slice(0, 10) === dateStr)
-      .reduce((sum, p) => sum + p.points, 0);
-    result.push({ date: dateStr.slice(5), points: dayPoints });
-  }
-
-  return result;
+function formatDate(dateStr: string): string {
+  const d = new Date(dateStr + 'T12:00:00');
+  return d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 }
