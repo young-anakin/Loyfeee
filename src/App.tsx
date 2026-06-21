@@ -3,9 +3,10 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import {
   fetchExpenses, addExpense, deleteExpense,
   fetchBudgets, fetchHabits, toggleHabit,
+  fetchJournalEntries, addJournalEntry, deleteJournalEntry,
   getStreakCount, getMonthlySpending, getSpendingByCategory
 } from './api';
-import { Expense, BudgetCategory, HabitDay } from './types';
+import { Expense, BudgetCategory, HabitDay, JournalEntry } from './types';
 import { getDailyContent } from './content';
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -24,13 +25,15 @@ export default function App() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [, setBudgets] = useState<BudgetCategory[]>([]);
   const [habits, setHabits] = useState<HabitDay[]>([]);
+  const [journal, setJournal] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('life-dashboard-theme');
     return (saved === 'light') ? 'light' : 'dark';
   });
   const [showExpenseModal, setShowExpenseModal] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'spending' | 'habits'>('overview');
+  const [showJournalModal, setShowJournalModal] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'spending' | 'habits' | 'journal'>('overview');
 
   const today = new Date().toISOString().slice(0, 10);
   const { chessFact, savingTip, workoutIdea } = getDailyContent(today);
@@ -45,10 +48,11 @@ export default function App() {
   async function loadData() {
     setLoading(true);
     try {
-      const [e, b, h] = await Promise.all([fetchExpenses(), fetchBudgets(), fetchHabits()]);
+      const [e, b, h, j] = await Promise.all([fetchExpenses(), fetchBudgets(), fetchHabits(), fetchJournalEntries()]);
       setExpenses(e);
       setBudgets(b);
       setHabits(h);
+      setJournal(j);
     } catch (err) {
       console.error('Load error:', err);
     }
@@ -64,6 +68,22 @@ export default function App() {
   async function handleDeleteExpense(id: string) {
     await deleteExpense(id);
     setExpenses(prev => prev.filter(e => e.id !== id));
+  }
+
+  async function handleAddJournal(wins: string, vibes: 'great' | 'good' | 'mid' | 'rough') {
+    const now = new Date();
+    const weekStart = new Date(now);
+    weekStart.setDate(now.getDate() - now.getDay() + 1);
+    const weekLabel = weekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' – ' +
+      new Date(weekStart.getTime() + 6 * 86400000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const entry = await addJournalEntry({ week_label: weekLabel, wins, vibes });
+    if (entry) setJournal(prev => [entry, ...prev]);
+    setShowJournalModal(false);
+  }
+
+  async function handleDeleteJournal(id: string) {
+    await deleteJournalEntry(id);
+    setJournal(prev => prev.filter(j => j.id !== id));
   }
 
   async function handleToggleHabit(field: 'gym' | 'chess' | 'budget_tracked') {
@@ -125,6 +145,7 @@ export default function App() {
         <button className={`tab ${activeTab === 'overview' ? 'tab-active' : ''}`} onClick={() => setActiveTab('overview')}>Overview</button>
         <button className={`tab ${activeTab === 'spending' ? 'tab-active' : ''}`} onClick={() => setActiveTab('spending')}>Spending</button>
         <button className={`tab ${activeTab === 'habits' ? 'tab-active' : ''}`} onClick={() => setActiveTab('habits')}>Habits</button>
+        <button className={`tab ${activeTab === 'journal' ? 'tab-active' : ''}`} onClick={() => setActiveTab('journal')}>Journal</button>
       </nav>
 
       {activeTab === 'overview' && (
@@ -154,8 +175,20 @@ export default function App() {
         <HabitsTab habits={habits} />
       )}
 
+      {activeTab === 'journal' && (
+        <JournalTab
+          entries={journal}
+          onAdd={() => setShowJournalModal(true)}
+          onDelete={handleDeleteJournal}
+        />
+      )}
+
       {showExpenseModal && (
         <ExpenseModal onSave={handleAddExpense} onClose={() => setShowExpenseModal(false)} />
+      )}
+
+      {showJournalModal && (
+        <JournalModal onSave={handleAddJournal} onClose={() => setShowJournalModal(false)} />
       )}
     </div>
   );
@@ -410,6 +443,91 @@ function HabitRow({ label, days, field }: { label: string; days: { date: string;
             title={d.date}
           />
         ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── Journal Tab ──────────────────────────────────────────────────────────────
+
+const VIBE_EMOJIS: Record<string, string> = { great: '🔥', good: '😊', mid: '😐', rough: '😤' };
+
+function JournalTab({ entries, onAdd, onDelete }: {
+  entries: JournalEntry[];
+  onAdd: () => void;
+  onDelete: (id: string) => void;
+}) {
+  return (
+    <div className="tab-content">
+      <div className="card">
+        <div className="journal-header">
+          <h3 className="card-title">Weekly Wins</h3>
+          <button className="btn btn-primary" onClick={onAdd}>+ New Entry</button>
+        </div>
+        <p className="journal-subtitle">What went well this week? No matter how small.</p>
+      </div>
+
+      {entries.length === 0 && (
+        <div className="card">
+          <p className="empty-state">No entries yet. Write your first weekly win!</p>
+        </div>
+      )}
+
+      {entries.map(entry => (
+        <div key={entry.id} className="journal-entry">
+          <div className="journal-entry-header">
+            <span className="journal-week">{entry.week_label}</span>
+            <span className="journal-vibe">{VIBE_EMOJIS[entry.vibes] || '📝'} {entry.vibes}</span>
+            <button className="journal-delete" onClick={() => onDelete(entry.id)}>✕</button>
+          </div>
+          <p className="journal-wins">{entry.wins}</p>
+          <span className="journal-date">{timeAgo(entry.created_at)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function JournalModal({ onSave, onClose }: {
+  onSave: (wins: string, vibes: 'great' | 'good' | 'mid' | 'rough') => void;
+  onClose: () => void;
+}) {
+  const [wins, setWins] = useState('');
+  const [vibes, setVibes] = useState<'great' | 'good' | 'mid' | 'rough'>('good');
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={e => e.stopPropagation()}>
+        <h3>Weekly Wins ✨</h3>
+        <div className="modal-field">
+          <label>How was your week?</label>
+          <div className="vibe-picker">
+            {(['great', 'good', 'mid', 'rough'] as const).map(v => (
+              <button
+                key={v}
+                className={`vibe-btn ${vibes === v ? 'vibe-btn-active' : ''}`}
+                onClick={() => setVibes(v)}
+              >
+                <span className="vibe-emoji">{VIBE_EMOJIS[v]}</span>
+                <span className="vibe-label">{v}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="modal-field">
+          <label>What went well? What are you proud of?</label>
+          <textarea
+            className="journal-textarea"
+            value={wins}
+            onChange={e => setWins(e.target.value)}
+            placeholder="Hit the gym 3x this week... saved $200... learned a new chess opening... finally fixed that bug at work..."
+            rows={5}
+          />
+        </div>
+        <div className="modal-actions">
+          <button className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" onClick={() => wins.trim() && onSave(wins, vibes)}>Save</button>
+        </div>
       </div>
     </div>
   );

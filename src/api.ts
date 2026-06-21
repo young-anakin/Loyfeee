@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { Expense, BudgetCategory, HabitDay } from './types';
+import { Expense, BudgetCategory, HabitDay, JournalEntry } from './types';
 
 // ─── Expenses ─────────────────────────────────────────────────────────────────
 
@@ -88,6 +88,33 @@ export async function toggleHabit(date: string, field: 'gym' | 'chess' | 'budget
       .insert(newDay);
     if (error) throw error;
   }
+}
+
+// ─── Journal ──────────────────────────────────────────────────────────────────
+
+export async function fetchJournalEntries(): Promise<JournalEntry[]> {
+  const { data, error } = await supabase
+    .from('journal')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(52);
+  if (error) throw error;
+  return data || [];
+}
+
+export async function addJournalEntry(entry: Omit<JournalEntry, 'id' | 'created_at'>): Promise<JournalEntry | null> {
+  const { data, error } = await supabase
+    .from('journal')
+    .insert(entry)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteJournalEntry(id: string): Promise<void> {
+  const { error } = await supabase.from('journal').delete().eq('id', id);
+  if (error) throw error;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────

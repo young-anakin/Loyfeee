@@ -22,6 +22,14 @@ export interface HabitDay {
   notes: string;
 }
 
+export interface JournalEntry {
+  id: string;
+  week_label: string;
+  wins: string;
+  vibes: 'great' | 'good' | 'mid' | 'rough';
+  created_at: string;
+}
+
 export interface ChessFact {
   fact: string;
   category: 'opening' | 'tactic' | 'history' | 'tip';
